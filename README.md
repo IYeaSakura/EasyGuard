@@ -1,4 +1,4 @@
-# WireGate
+# EasyGuard
 
 **A self-hosted WireGuard node you can stand up in one sitting — server scripts, a web console, cross-platform client configs, GitHub-only smart routing, and an audit trail you can actually read.**
 
@@ -72,8 +72,8 @@ Two client profiles are generated for every device:
 ### 1. Clone and configure
 
 ```bash
-git clone https://github.com/<you>/wiregate.git
-cd wiregate
+git clone https://github.com/<you>/easyguard.git
+cd easyguard
 cp config.env.example config.env
 $EDITOR config.env
 ```
@@ -91,11 +91,11 @@ VPN_UPLINK=eth0                # NIC used for outbound NAT
 
 ### 2. Deploy the server
 
-Copy the repo to the server (any path works, `/opt/wiregate` is a good default) and run, as root:
+Copy the repo to the server (any path works, `/opt/easyguard` is a good default) and run, as root:
 
 ```bash
 apt update && apt install -y wireguard qrencode auditd curl jq python3
-cd /opt/wiregate
+cd /opt/easyguard
 bash server/setup_vpn.sh      # WireGuard + peers + NAT + audit collection
 bash server/setup_webui.sh    # Flask console + Nginx + HTTPS certificate
 ```
@@ -129,13 +129,13 @@ Every generated config points at `vpn.example.com:51820`. Never hard-code the se
 This is the case for CI boxes, build agents, or app servers whose **containers** need GitHub:
 
 ```bash
-# On the WireGate host (or via the console), download the FULL profile of a device
+# On the EasyGuard host (or via the console), download the FULL profile of a device
 # and copy it plus a seed of GitHub ranges to the target machine:
 /root/peer2.conf          # any *.full.conf from the console
 /root/github_ips.seed     # one CIDR per line, e.g. from /etc/wireguard/github_ips.txt
 
 # On the target machine:
-cd /opt/wiregate
+cd /opt/easyguard
 bash client/setup_client.sh
 ```
 
@@ -212,7 +212,7 @@ Human-readable summary of the last 24 hours:
 ## Repository layout
 
 ```text
-wiregate/
+easyguard/
 ├── config.env.example          # the only file you must edit
 ├── server/
 │   ├── setup_vpn.sh            # WireGuard, peers, NAT, audit bootstrap

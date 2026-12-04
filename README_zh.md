@@ -1,4 +1,4 @@
-# WireGate
+# EasyGuard
 
 **可以一个下午搭完的自建 WireGuard 节点 —— 服务端脚本、Web 控制台、三端客户端配置、GitHub 智能分流，以及一份看得懂的审计流水。**
 
@@ -72,8 +72,8 @@
 ### 1. 克隆并配置
 
 ```bash
-git clone https://github.com/<you>/wiregate.git
-cd wiregate
+git clone https://github.com/<you>/easyguard.git
+cd easyguard
 cp config.env.example config.env
 vim config.env
 ```
@@ -91,11 +91,11 @@ VPN_UPLINK=eth0                # 出站 NAT 使用的网卡
 
 ### 2. 部署服务端
 
-把仓库传到服务器（路径随意，习惯用 `/opt/wiregate`），以 root 执行：
+把仓库传到服务器（路径随意，习惯用 `/opt/easyguard`），以 root 执行：
 
 ```bash
 apt update && apt install -y wireguard qrencode auditd curl jq python3
-cd /opt/wiregate
+cd /opt/easyguard
 bash server/setup_vpn.sh      # WireGuard + 对等体 + NAT + 审计采集
 bash server/setup_webui.sh    # Flask 控制台 + Nginx + HTTPS 证书
 ```
@@ -134,7 +134,7 @@ bash server/setup_webui.sh    # Flask 控制台 + Nginx + HTTPS 证书
 /root/github_ips.seed     # 每行一个 CIDR，可取自主机的 /etc/wireguard/github_ips.txt
 
 # 目标机器上执行：
-cd /opt/wiregate
+cd /opt/easyguard
 bash client/setup_client.sh
 ```
 
@@ -211,7 +211,7 @@ peer_status            # 每 5 分钟：握手距今、收发流量、接入地�
 ## 目录结构
 
 ```text
-wiregate/
+easyguard/
 ├── config.env.example          # 唯一必须改的文件
 ├── server/
 │   ├── setup_vpn.sh            # WireGuard、对等体、NAT、审计初始化
