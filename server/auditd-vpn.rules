@@ -1,0 +1,4 @@
+-w /etc/wireguard -p wa -k vpn_config
+-w /usr/local/sbin/vpnctl -p wa -k vpn_config
+-w /usr/local/sbin/vpn-audit-collect.sh -p wa -k vpn_config
+-w /opt/vpn-webui -p wa -k vpn_webui

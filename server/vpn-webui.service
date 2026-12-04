@@ -1,0 +1,15 @@
+[Unit]
+Description=VPN WebUI (Flask + Waitress)
+After=network.target
+
+[Service]
+Type=simple
+User=vpnweb
+Group=vpnweb
+WorkingDirectory=/opt/vpn-webui
+ExecStart=/opt/vpn-webui/venv/bin/python /opt/vpn-webui/app.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+[Unit]
+Description=VPN audit log collector
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vpn-audit-collect.sh

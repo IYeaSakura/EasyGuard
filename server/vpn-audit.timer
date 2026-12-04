@@ -1,0 +1,11 @@
+[Unit]
+Description=Run VPN audit collector every 5 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+Unit=vpn-audit.service
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

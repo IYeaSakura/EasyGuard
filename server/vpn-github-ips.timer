@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh GitHub IP ranges hourly
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1h
+Unit=vpn-github-ips.service
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# 以 root 执行的 WireGuard 受控操作，供 WebUI 通过 sudo 调用
+set -euo pipefail
+
+WG_DIR=/etc/wireguard
+CONF="$WG_DIR/wg0.conf"
+TMPL="$WG_DIR/wg0.conf.tmpl"
+REG="$WG_DIR/registry.json"
+
+case "${1:-}" in
+  rebuild)
+    python3 - "$TMPL" "$REG" "$CONF" <<'PY'
+import json, sys
+tmpl_path, reg_path, conf_path = sys.argv[1:]
+data = json.load(open(reg_path, encoding="utf-8"))
+out = open(tmpl_path, encoding="utf-8").read().rstrip("\n") + "\n"
+for p in data.get("peers", []):
+    if p.get("enabled") and not p.get("revoked"):
+        out += f"\n# {p['label']} | {p['id']} | owner={p['owner']} | created={p['created_at']}\n"
+        out += "[Peer]\n"
+        out += f"PublicKey = {p['public_key']}\n"
+        out += f"AllowedIPs = {p['ip']}/32\n"
+open(conf_path, "w", encoding="utf-8").write(out)
+PY
+    chmod 600 "$CONF"
+    wg syncconf wg0 <(wg-quick strip wg0)
+    echo "rebuilt"
+    ;;
+  status)
+    wg show wg0 dump
+    ;;
+  refresh-ips)
+    python3 - "$WG_DIR" <<'PY'
+import datetime, json, os, subprocess, sys
+
+wgdir = sys.argv[1]
+meta = subprocess.check_output(
+    ["curl", "-fsSL", "--max-time", "30", "https://api.github.com/meta"], text=True)
+data = json.loads(meta)
+ips = sorted({ip for key in ("web", "git", "packages") for ip in data.get(key, []) if ":" not in ip})
+if not ips:
+    raise SystemExit("GitHub IP 列表为空，保持原文件不变")
+
+ip_file = os.path.join(wgdir, "github_ips.txt")
+with open(ip_file, "w", encoding="utf-8") as fh:
+    fh.write("\n".join(ips) + "\n")
+os.chmod(ip_file, 0o644)
+
+cfg_path = "/opt/vpn-webui/config.json"
+cfg = json.load(open(cfg_path, encoding="utf-8")) if os.path.exists(cfg_path) else {}
+domain = cfg.get("domain", "vpn.example.com")
+port = cfg.get("port", 51820)
+server_pub = open(os.path.join(wgdir, "server_public.key"), encoding="utf-8").read().strip()
+registry = json.load(open(os.path.join(wgdir, "registry.json"), encoding="utf-8"))
+
+def render(peer, mode):
+    allowed = "0.0.0.0/0" if mode == "full" else ", ".join(ips + ["1.1.1.1/32", "8.8.8.8/32"])
+    return ("[Interface]\n"
+            f"PrivateKey = {peer['private_key']}\n"
+            f"Address = {peer['ip']}/32\n"
+            "DNS = 1.1.1.1, 8.8.8.8\n"
+            "\n[Peer]\n"
+            f"PublicKey = {server_pub}\n"
+            f"Endpoint = {domain}:{port}\n"
+            f"AllowedIPs = {allowed}\n"
+            "PersistentKeepalive = 25\n")
+
+count = 0
+for peer in registry.get("peers", []):
+    if peer.get("revoked"):
+        continue
+    for mode in ("full", "github"):
+        path = os.path.join(wgdir, "peers", f"{peer['id']}.{mode}.conf")
+        text = render(peer, mode)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        qr = os.path.join(wgdir, "peers", f"{peer['id']}.{mode}.png")
+        subprocess.run(["qrencode", "-o", qr, "-s", "6", "-m", "2"],
+                       input=text, text=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=False)
+        count += 1
+
+ts = datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat(timespec="seconds")
+with open("/var/log/vpn-audit.jsonl", "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"ts": ts, "event": "github_ips_updated",
+                         "cidr_count": len(ips), "peer_files": count}, ensure_ascii=False) + "\n")
+print(f"github_ips_updated cidrs={len(ips)} files={count}")
+PY
+    ;;
+  restart)
+    systemctl restart wg-quick@wg0
+    echo "restarted"
+    ;;
+  *)
+    echo "usage: vpnctl {rebuild|status|restart|refresh-ips}" >&2
+    exit 2
+    ;;
+esac

@@ -1,0 +1,28 @@
+# 真实密钥、配置与二维码（绝对不能提交）
+clients/
+private/
+*.conf
+*.png
+
+# 但保留项目中的模板配置
+!server/*.conf
+!client/*.conf
+!examples/client.conf.example
+
+# 本地配置
+config.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+venv/
+.venv/
+
+# 编辑器 / 系统
+.DS_Store
+Thumbs.db
+*.swp
+
+# WorkBuddy 工作数据
+.workbuddy/

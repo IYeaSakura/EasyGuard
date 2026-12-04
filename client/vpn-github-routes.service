@@ -1,0 +1,13 @@
+[Unit]
+Description=VPN GitHub split routes
+Requires=wg-quick@wg0.service
+After=wg-quick@wg0.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/vpn-routes.sh up
+ExecStop=/usr/local/sbin/vpn-routes.sh down
+
+[Install]
+WantedBy=multi-user.target

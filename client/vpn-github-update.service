@@ -1,0 +1,6 @@
+[Unit]
+Description=Update GitHub IP routes for VPN
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vpn-routes.sh update

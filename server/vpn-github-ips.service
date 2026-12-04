@@ -1,0 +1,6 @@
+[Unit]
+Description=Refresh GitHub IP ranges and regenerate WireGuard client configs
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vpnctl refresh-ips

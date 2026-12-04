@@ -1,0 +1,12 @@
+[Interface]
+# 由 WebUI 或 setup_vpn.sh 为每个设备生成，请勿提交真实私钥
+PrivateKey = <CLIENT_PRIVATE_KEY>
+Address = 10.9.0.2/32
+DNS = 1.1.1.1, 8.8.8.8
+
+[Peer]
+PublicKey = <SERVER_PUBLIC_KEY>
+Endpoint = vpn.example.com:51820
+# github 模式：GitHub 官方 IP 段 + DNS；full 模式：0.0.0.0/0
+AllowedIPs = <GITHUB_CIDRS_OR_0.0.0.0/0>
+PersistentKeepalive = 25
