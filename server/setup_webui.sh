@@ -59,7 +59,23 @@ echo 'vpnweb ALL=(root) NOPASSWD: /usr/local/sbin/vpnctl' > /etc/sudoers.d/vpn-w
 chmod 440 /etc/sudoers.d/vpn-webui
 visudo -c >/dev/null
 
+# WebUI 代码、受控操作脚本与 systemd 单元
+install -m 644 "$ROOT_DIR/server/app.py" "$APP/app.py"
+chown vpnweb:vpnweb "$APP/app.py"
+install -m 750 "$ROOT_DIR/server/vpnctl" /usr/local/sbin/vpnctl
+install -m 644 "$ROOT_DIR/server/vpn-webui.service" /etc/systemd/system/vpn-webui.service
+
+# 证书续期后自动重载 nginx
+mkdir -p /etc/letsencrypt/renewal-hooks/deploy
+install -m 750 "$ROOT_DIR/server/reload-nginx.sh" /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+
+# Nginx 站点配置（server_name 换成实际域名，避免落在默认站点上）
+install -m 644 "$ROOT_DIR/server/nginx-vpn-webui.conf" /etc/nginx/sites-available/vpn-webui
+sed -i "s/server_name _;/server_name ${DOMAIN};/g" /etc/nginx/sites-available/vpn-webui
+
 # HTTPS 证书：优先 Let's Encrypt，失败则自签名（待 80 端口放行后可重签）
+# certbot --standalone 需要独占 80 端口，先把 nginx 停掉（文件末尾会重新启动）
+systemctl stop nginx >/dev/null 2>&1 || true
 if certbot certonly --standalone --non-interactive --agree-tos \
     --register-unsafely-without-email -d "$DOMAIN" >/tmp/certbot.log 2>&1; then
   ln -sf "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" /etc/ssl/vpn-webui/fullchain.pem
@@ -86,6 +102,7 @@ install -m 644 "$ROOT_DIR/server/vpn-github-ips.timer" /etc/systemd/system/vpn-g
 systemctl daemon-reload
 systemctl enable --now vpn-github-ips.timer >/dev/null 2>&1
 systemctl enable --now vpn-webui >/dev/null 2>&1
+systemctl enable nginx >/dev/null 2>&1 || true
 systemctl restart nginx
 
 sleep 2
