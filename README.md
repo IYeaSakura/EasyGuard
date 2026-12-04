@@ -1,175 +1,283 @@
-# SakuraGuard
+# WireGate
 
-> A lightweight, self-hosted WireGuard VPN toolkit for rapidly deploying your own node, with cross-platform clients, GitHub-only smart routing, automatic IP refresh, and built-in security auditing.
+**A self-hosted WireGuard node you can stand up in one sitting — server scripts, a web console, cross-platform client configs, GitHub-only smart routing, and an audit trail you can actually read.**
 
-**GitHub 仓库描述（可直接复制）：**
-
-```text
-A lightweight self-hosted WireGuard VPN toolkit for one-command node deployment, cross-platform clients, GitHub-only smart routing with auto-refreshing IP ranges, and built-in security auditing.
-```
+[中文说明](README_zh.md) · [Features](#features) · [Quick start](#quick-start) · [Troubleshooting](#troubleshooting)
 
 ---
 
-## 项目定位
+> ### Can't tell a CIDR from a CDN?
+>
+> That's fine. Clone this repo, drop it into your favourite coding agent (WorkBuddy, Claude Code, Codex — whatever is sitting on your desktop), and say:
+>
+> **"Deploy this for me."**
+>
+> The agent will read this README, fill in `config.env`, run the two installers over SSH, pull the client configs back to your laptop, and tell you what to click. You bring a domain name; the agent brings the patience.
+>
+> The rest of this document is for people who insist on doing it by hand — and for agents that want to know exactly what "done" looks like.
 
-个人快速搭建 WireGuard VPN 节点。服务端一键完成 WireGuard、Web 管理台、HTTPS 证书与安全审计的部署；客户端提供 Linux 服务器接入脚本和 Win11 / Android / Ubuntu 的导入配置。默认只让 GitHub 相关流量走隧道，同时提供全局代理模式。
+---
 
-## 功能
+## Features
 
-- **WireGuard 服务端**：自动生成密钥、对等体、NAT 转发与防火墙规则
-- **WebUI**：设备增删启停、设备改名、配置与二维码下载、连接状态看板、审计查询与导出
-- **HTTPS**：通过 `vpn.<你的域名>` 自动申请 Let's Encrypt 证书，80 端口用于续期
-- **GitHub 智能分流**：从 `api.github.com/meta` 同步 web / git / packages 官方 IPv4 段
-  - 服务端每小时自动刷新并重新生成所有客户端配置与二维码
-  - Linux 客户端每小时自动刷新本地路由
-  - WebUI 提供“立即更新”按钮
-- **全局代理**：Linux 客户端执行 `vpn-routes.sh global-on/off` 即可切换；自动豁免 SSH 管理 IP 与内网地址，避免断连
-- **安全审计**：JSONL 审计报告连接状态、流量、管理员登录/失败、设备变更、配置下载与导出；`auditd` 监听配置目录变更；日志保留 90 天
+| | |
+|---|---|
+| **One-command server** | `server/setup_vpn.sh` installs WireGuard, generates keys, peers, NAT and firewall rules, and enables `wg-quick@wg0` on boot. |
+| **Web console** | Flask app behind Nginx: create / rename / enable / disable / revoke devices, download `.conf` or QR codes, watch live peer status, browse and export audit logs. |
+| **Real HTTPS** | Let's Encrypt certificate for `vpn.<your-domain>`, auto-renewed, with a deploy hook that reloads Nginx. |
+| **GitHub-only routing** | Client configs route only GitHub's official IPv4 ranges through the tunnel, so normal traffic keeps using the local network. |
+| **Self-refreshing IP ranges** | Server pulls `api.github.com/meta` hourly and regenerates every peer config + QR; Linux clients refresh their own routing table hourly. No manual CIDR maintenance, ever. |
+| **Global mode** | One command flips a Linux client between GitHub-only split tunneling and full-tunnel — with your SSH session and private ranges excluded so you don't lock yourself out. |
+| **Audit trail** | JSONL events for logins, device lifecycle, config downloads, exports and IP refreshes. A timer snapshots handshake time, bytes and source address every 5 minutes. `auditd` watches the WireGuard config directory. 90-day retention via logrotate. |
+| **Docker-aware** | The Linux client adds MASQUERADE for `wg0`, opens `DOCKER-USER` forwarding and clamps TCP MSS, so containers (including nested CI/agent containers) egress through the tunnel without extra plumbing. |
 
-## 目录结构
+## How it fits together
 
 ```text
-SakuraGuard/
-├── config.env.example          # 域名、公网 IP、端口等配置模板
-├── server/
-│   ├── setup_vpn.sh            # WireGuard 服务端基础部署
-│   ├── setup_webui.sh          # WebUI + Nginx HTTPS + 证书
-│   ├── vpnctl                  # WebUI 通过 sudo 调用的受控操作
-│   ├── app.py                  # Flask WebUI
-│   ├── vpn-audit-collect.sh    # 连接状态采集
-│   ├── vpn-audit-report.sh     # 命令行审计报告
-│   ├── vpn-github-ips.service  # GitHub IP 库刷新服务
-│   ├── vpn-github-ips.timer    # 每小时刷新
-│   ├── vpn-audit.*             # 审计采集定时器
-│   ├── nginx-vpn-webui.conf    # Nginx HTTPS 反代
-│   ├── vpn-webui.service       # WebUI systemd 服务
-│   ├── logrotate-vpn-audit     # 审计日志轮转
-│   ├── auditd-vpn.rules        # auditd 规则
-│   └── reload-nginx.sh         # 证书续期钩子
-├── client/
-│   ├── setup_client.sh         # Linux 客户端一键接入
-│   ├── vpn-routes.sh           # 分流/全局切换与路由刷新
-│   ├── vpn-github-routes.service
-│   ├── vpn-github-update.service
-│   └── vpn-github-update.timer
-├── examples/
-│   └── client.conf.example     # 不含真实密钥的配置示例
-└── README.md
+  Windows 11 ─┐
+  Android    ─┤                                  ┌──▶ github.com / api.github.com
+  Ubuntu     ─┼──▶  wg0 (UDP 51820)  ──▶  NAT  ──┤
+  macOS      ─┤     10.9.0.0/24                  └──▶ the rest of the internet
+  Linux box  ─┘          │
+                         │
+              ┌──────────┴───────────┐
+              │  Nginx :443  HTTPS   │──▶ Flask console :8080 (localhost only)
+              │  Let's Encrypt       │
+              │  auditd + JSONL logs │──▶ /var/log/vpn-audit.jsonl
+              └──────────────────────┘
 ```
 
-## 快速开始
+Two client profiles are generated for every device:
 
-### 1. 准备域名与安全组
+- `*.github.conf` — **split tunnel**: only GitHub IPv4 ranges (plus `1.1.1.1`, `8.8.8.8` for DNS) enter the tunnel.
+- `*.full.conf` — **full tunnel**: `0.0.0.0/0`, everything goes through the node.
 
-- 将 `vpn.example.com` 解析到服务器公网 IP
-- 安全组放行：
+## Requirements
 
-| 端口 | 协议 | 用途 |
-|---|---|---|
-| 22 | TCP | SSH |
-| 51820 | UDP | WireGuard |
-| 443 | TCP | WebUI HTTPS |
-| 80 | TCP | ACME 证书申请与续期 |
+- A Linux server (Ubuntu 20.04+ / Debian 11+ tested) with root access and a public IPv4 address.
+- A domain or subdomain, e.g. `vpn.example.com`, with an A record pointing at that server.
+- Security group / firewall inbound rules:
 
-### 2. 配置变量
+| Port | Protocol | Purpose | Suggested source |
+|---|---|---|---|
+| 22 | TCP | SSH administration | Your own IP |
+| 51820 | UDP | WireGuard data channel | `0.0.0.0/0` (clients roam between networks) |
+| 443 | TCP | Web console over HTTPS | Your IP, or `0.0.0.0/0` |
+| 80 | TCP | ACME certificate issue + renewal | `0.0.0.0/0` |
+
+- Outbound access to `https://api.github.com` (for the IP range sync) and to Let's Encrypt.
+
+## Quick start
+
+### 1. Clone and configure
 
 ```bash
+git clone https://github.com/<you>/wiregate.git
+cd wiregate
 cp config.env.example config.env
-vim config.env
+$EDITOR config.env
 ```
 
-至少修改 `VPN_DOMAIN`、`VPN_HOST`、`VPN_PORT`。
-
-### 3. 部署服务端
-
-在服务器上以 root 执行：
+`config.env` is the only file you must touch:
 
 ```bash
-apt update && apt install -y wireguard qrencode auditd curl python3 jq
-# 将本项目上传到服务器，例如 /opt/sakuraguard
-cd /opt/sakuraguard
-bash server/setup_vpn.sh
-bash server/setup_webui.sh
+VPN_DOMAIN=vpn.example.com     # used for HTTPS cert AND the client Endpoint
+VPN_HOST=203.0.113.10          # public IP of the server
+VPN_PORT=51820                 # WireGuard UDP port
+VPN_SUBNET=10.9.0.0/24         # tunnel network
+VPN_SERVER_ADDR=10.9.0.1       # server's address inside the tunnel
+VPN_UPLINK=eth0                # NIC used for outbound NAT
 ```
 
-`setup_webui.sh` 会输出一次随机生成的初始管理员密码，并写入 `/opt/vpn-webui/initial_password.txt`。登录后请立即在「修改密码」中更换。
+### 2. Deploy the server
 
-打开 WebUI：`https://vpn.example.com`
-
-### 4. 添加设备
-
-在 WebUI「设备」页面填写设备名和使用人，点击“生成并添加”。每个设备都有独立密钥对。
-
-- `GitHub 配置`：仅 GitHub 相关 IP 走隧道
-- `全局配置`：所有流量走隧道
-- `二维码`：Android 客户端直接扫码导入
-- 设备表格中可直接修改设备名、启用/停用、吊销
-
-### 5. 客户端导入
-
-- **Windows 11**：安装 WireGuard 官方客户端 → 导入隧道 → 选择 `.conf` 文件
-- **Android**：安装 WireGuard 客户端 → 扫 WebUI 二维码
-- **Ubuntu**：安装 `wireguard-tools` → 将 `.conf` 放到 `/etc/wireguard/wg0.conf` → `systemctl enable --now wg-quick@wg0`
-
-所有配置里的 Endpoint 都是 `vpn.example.com:51820`，不要在客户端写死服务器 IP。
-
-### 6. Linux 服务器接入（可选）
-
-把 WebUI 下载的全局配置保存为目标服务器的 `/root/peer.conf`，GitHub IP 种子保存到 `/root/github_ips.seed`，然后在目标服务器执行：
+Copy the repo to the server (any path works, `/opt/wiregate` is a good default) and run, as root:
 
 ```bash
-cd /opt/sakuraguard
+apt update && apt install -y wireguard qrencode auditd curl jq python3
+cd /opt/wiregate
+bash server/setup_vpn.sh      # WireGuard + peers + NAT + audit collection
+bash server/setup_webui.sh    # Flask console + Nginx + HTTPS certificate
+```
+
+`setup_webui.sh` prints a randomly generated admin password once and stores it in `/opt/vpn-webui/initial_password.txt`. **Change it in the console right after your first login.**
+
+Open `https://vpn.example.com`.
+
+### 3. Create devices
+
+In **Devices**, enter a device name and an owner, then hit *Generate*. Each device gets its own key pair, a `/32` tunnel address, and both profiles.
+
+The table lets you rename a device inline, enable/disable it, or revoke it — every action is written to the audit log and the live WireGuard config is re-synced without dropping other peers.
+
+### 4. Import on the client
+
+| Platform | Steps |
+|---|---|
+| **Windows 11** | Install the official [WireGuard client](https://www.wireguard.com/install/) → *Import tunnel(s) from file* → pick `*.github.conf`. |
+| **Android** | Install WireGuard from the Play Store → *+* → *Scan from QR code* → scan the QR shown in the console. |
+| **iOS / iPadOS** | Same as Android, scan the QR code. |
+| **Ubuntu / Debian** | `apt install wireguard-tools`, copy the `.conf` to `/etc/wireguard/wg0.conf`, then `systemctl enable --now wg-quick@wg0`. |
+| **macOS** | Install from the App Store, import the `.conf` file. |
+
+Every generated config points at `vpn.example.com:51820`. Never hard-code the server IP in a client — the domain is what survives an IP change.
+
+> Split-tunnel clients need DNS that isn't poisoned. The generated configs set `DNS = 1.1.1.1, 8.8.8.8`, and those two addresses are routed into the tunnel.
+
+### 5. Put a Linux server on the tunnel (optional but recommended)
+
+This is the case for CI boxes, build agents, or app servers whose **containers** need GitHub:
+
+```bash
+# On the WireGate host (or via the console), download the FULL profile of a device
+# and copy it plus a seed of GitHub ranges to the target machine:
+/root/peer2.conf          # any *.full.conf from the console
+/root/github_ips.seed     # one CIDR per line, e.g. from /etc/wireguard/github_ips.txt
+
+# On the target machine:
+cd /opt/wiregate
 bash client/setup_client.sh
 ```
 
-脚本会建立 `wg0`、`Table=off` 策略路由、GitHub 分流、每小时路由刷新服务和独立的路由管理服务。
+The script builds `wg0` with `Table = off`, strips the `DNS` line (so the host resolver is untouched), and enables:
 
-## GitHub IP 自动更新
+- `vpn-github-routes.service` — policy routes for GitHub ranges, plus NAT, Docker forwarding and MSS clamping
+- `vpn-github-update.timer` — refreshes the range list every hour
 
-- 服务端：`vpn-github-ips.timer` 每小时执行 `vpnctl refresh-ips`
-  - 拉取 `https://api.github.com/meta`
-  - 合并 web / git / packages 的 IPv4 段并去重
-  - 重新生成所有设备的 `.conf` 与二维码
-  - 写入审计事件 `github_ips_updated`
-- 客户端：`vpn-github-update.timer` 每小时刷新本地 `ip route`
-- WebUI 总览页显示当前 IP 段数量与最后更新时间，并提供“立即更新”按钮
-
-## 全局代理模式
-
-在 Linux 客户端上：
+Verify from inside a container:
 
 ```bash
-/usr/local/sbin/vpn-routes.sh global-on     # 开启全局代理
-/usr/local/sbin/vpn-routes.sh global-off    # 回到 GitHub 分流
-/usr/local/sbin/vpn-routes.sh status        # 查看模式、路由数与快照
+docker exec <container> curl -sS -o /dev/null -w "%{http_code} %{time_total}s via %{remote_ip}\n" https://api.github.com
 ```
 
-全局模式会保留 SSH 管理地址和内网段的直连路由，避免远程连接中断。
+## GitHub routing and auto-refresh
 
-## 安全审计
+Why split at all? Because routing every packet through a distant node makes ordinary browsing slower, and most people only need GitHub, `raw.githubusercontent.com`, `objects.githubusercontent.com` and the package registries.
 
-WebUI「安全审计」页支持按时间和事件类型筛选、导出 JSONL。记录的事件包括：
+- **Server side** — `vpn-github-ips.timer` runs `vpnctl refresh-ips` hourly:
+  1. fetch `https://api.github.com/meta`
+  2. merge the IPv4 ranges from `web`, `git` and `packages`, deduplicated
+  3. rewrite every peer's `.conf` and QR code
+  4. append a `github_ips_updated` audit event
+- **Client side** — `vpn-github-update.timer` refreshes the local routing table hourly, adding new ranges and removing retired ones.
+- **Console** — the dashboard shows the current range count and last refresh time, with a *Refresh now* button.
 
-- `admin_login` / `admin_login_failed` / `admin_logout`
-- `peer_created` / `peer_renamed` / `peer_revoked` / `peer_enabled` / `peer_disabled`
-- `config_downloaded` / `qr_generated` / `audit_exported`
-- `github_ips_updated` / `github_ips_refreshed`
-- `peer_status`：每 5 分钟记录握手时间、收发流量、接入地址和在线状态
+If the API is unreachable the script keeps the previous list rather than wiping your routes — a dead network never means a dead tunnel.
 
-命令行查看最近 24 小时摘要：
+## Global mode
+
+On any Linux client:
+
+```bash
+/usr/local/sbin/vpn-routes.sh global-on    # full tunnel
+/usr/local/sbin/vpn-routes.sh global-off   # back to GitHub-only
+/usr/local/sbin/vpn-routes.sh status       # current mode, route count, snapshot
+/usr/local/sbin/vpn-routes.sh update       # force a range refresh
+```
+
+`global-on` keeps direct routes for your SSH source address, RFC1918 ranges and the tunnel endpoint itself. That is deliberate: a full tunnel that swallows your management session is a full tunnel you can only fix from the console.
+
+## Web console
+
+| Page | What it does |
+|---|---|
+| **Overview** | Online/offline counts, total traffic, current endpoint, GitHub range count, refresh button. |
+| **Devices** | Add, rename, enable/disable, revoke; download `.conf` for either profile; show QR codes. |
+| **Audit** | Filter by time and event type, inspect source IP and detail, export as JSONL. |
+| **Password** | Rotate the admin password (PBKDF2-SHA256, 200k iterations). |
+
+The console runs as an unprivileged user and never touches `wg` directly — it shells out to `/usr/local/sbin/vpnctl` through a narrowly scoped sudoers entry (`rebuild`, `status`, `refresh-ips`, `restart` only).
+
+## Audit
+
+Event types written to `/var/log/vpn-audit.jsonl`:
+
+```
+admin_login            admin_login_failed     admin_logout
+peer_created           peer_renamed           peer_revoked
+peer_enabled           peer_disabled
+config_downloaded      qr_generated           audit_exported
+github_ips_updated     github_ips_refreshed
+peer_status            # every 5 min: handshake age, rx/tx, endpoint, online state
+```
+
+Human-readable summary of the last 24 hours:
 
 ```bash
 /usr/local/sbin/vpn-audit-report.sh
 ```
 
-## 安全建议
+`auditd` rules watch `/etc/wireguard` for writes, renames and deletions, so an out-of-band edit to `wg0.conf` is recorded even if nobody used the console. Logs rotate daily and are kept for 90 days.
 
-- 不要在仓库中提交真实客户端 `.conf`、二维码或 `config.env`
-- WebUI 初始密码是随机生成的，登录后立即修改
-- 如需公网访问 WebUI，建议把 443 的来源 IP 限制为你的常用地址
-- 定期在 WebUI 吊销不再使用的设备
-- 本项目用于个人合法的网络访问需求，请遵守所在地法律法规
+## Repository layout
 
-## 许可证
+```text
+wiregate/
+├── config.env.example          # the only file you must edit
+├── server/
+│   ├── setup_vpn.sh            # WireGuard, peers, NAT, audit bootstrap
+│   ├── setup_webui.sh          # Flask console, Nginx, Let's Encrypt
+│   ├── vpnctl                  # privileged operations called via sudo
+│   ├── app.py                  # web console
+│   ├── vpn-audit-collect.sh    # peer status snapshot
+│   ├── vpn-audit-report.sh     # CLI audit summary
+│   ├── vpn-github-ips.*        # hourly GitHub range refresh
+│   ├── vpn-audit.*             # audit collection timer
+│   ├── nginx-vpn-webui.conf    # HTTPS reverse proxy
+│   ├── vpn-webui.service       # console unit
+│   ├── logrotate-vpn-audit     # retention
+│   ├── auditd-vpn.rules        # config-directory watch
+│   └── reload-nginx.sh         # certificate renewal hook
+├── client/
+│   ├── setup_client.sh         # Linux client / gateway bootstrap
+│   ├── vpn-routes.sh           # split / global routing
+│   ├── vpn-github-routes.service
+│   ├── vpn-github-update.service
+│   └── vpn-github-update.timer
+├── examples/
+│   └── client.conf.example     # placeholder config, no real keys
+├── README.md                   # English
+└── README_zh.md                # 中文
+```
 
-个人项目，按需要自行使用与修改。
+## Command cheat sheet
+
+```bash
+# server
+vpnctl rebuild        # regenerate wg0.conf from registry.json and sync live
+vpnctl status         # raw `wg show dump`
+vpnctl refresh-ips    # pull GitHub ranges, rewrite configs + QR codes
+vpnctl restart        # restart wg-quick@wg0
+
+systemctl status vpn-webui vpn-audit.timer vpn-github-ips.timer
+tail -f /var/log/vpn-audit.jsonl
+
+# client
+/usr/local/sbin/vpn-routes.sh {up|down|update|global-on|global-off|status}
+systemctl status wg-quick@wg0 vpn-github-routes vpn-github-update.timer
+```
+
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Console says *offline*, client says *connected* | No traffic for >3 minutes, so the handshake is stale | Ping something through the tunnel; `PersistentKeepalive = 25` normally prevents this |
+| Handshake succeeds but pages hang | MTU too large for the path | Keep `MTU = 1380` and the `TCPMSS --clamp-mss-to-pmtu` rule |
+| `wg-quick` fails on start | Hook script not executable, or `DNS =` line present on a headless host | `chmod 750 /usr/local/sbin/vpn-routes.sh`; remove the `DNS` line |
+| Containers ignore the tunnel | Docker's `FORWARD` policy drops `wg0` traffic | Re-run `vpn-routes.sh up`; it inserts the `DOCKER-USER` accepts and `wg0` MASQUERADE |
+| `github.com` resolves to a poisoned IP | Local resolver | Use `1.1.1.1` / `8.8.8.8`, both of which are routed into the tunnel |
+| Certificate not issued | Port 80 blocked, or Nginx already bound to it | `systemctl stop nginx` during the first issue; DNS must resolve to this host |
+| Cannot reach the console | Security group missing 443 | Open TCP/443, and check `ufw status` |
+
+## Security notes
+
+- Never commit real `.conf` files, QR codes or `config.env` — `.gitignore` already excludes them, keep it that way.
+- The admin password is random on first boot; rotate it immediately and treat the console as an internet-facing service.
+- Consider restricting TCP/443 to your own IPs. UDP/51820 must stay open — clients roam.
+- Revoke devices you no longer use instead of leaving them disabled; revocation deletes the key from the live config.
+- Prefer SSH keys over password login on the node itself.
+- This project exists for legitimate personal and internal network access. You are responsible for complying with the laws and policies that apply to you.
+
+## License
+
+MIT — do what you need, no warranty.
